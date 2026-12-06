@@ -69,6 +69,76 @@ npm run dev
 | 质量控制 | `quality_control` | 质控记录 | 质控项目、质控措施、平行样 |
 | 技术培训 | `training_record` | 培训记录 | 培训主题、培训对象、培训讲师 |
 
+## 事实核准联与公开答复工作流
+
+针对“企业现场检查 → 可公开事实核准 → 信息公开答复”增加了独立领域工作流：
+`backend/app/disclosure/`（存储、种子场景、领域服务）与 `backend/app/routers/disclosure.py`（HTTP 适配）。
+前端新增“核准联答复演练”页面，路由为 `/disclosure-workflow`。
+
+标准交接场景固定为反馈号 `FB-2026-1206-001`：
+
+- 本案地块为 `PLOT-002`；检查负责人 `inspection-leader-he`（何永强）已形成核准联
+  `AP-20261201-01`（旧检查事实）和 `AP-20261205-02`（乙区交接后的新增复核事实）。
+- 甲稿 `R-FB20261206-01-JIA` 依据旧核准联进入公众投递队列 `D-FB20261206-01-JIA`。
+- 乙稿 `R-FB20261206-02-YI` 同时包含新旧核准事实，状态为可用待提交。
+- 协办人 `coorganizer-zhou`（周敏）只被授权核查 `PLOT-002`；`PLOT-004` 的内部检查笔录
+  `EV-PLOT004-TRANSCRIPT-20260920` 和群众联系方式 `EV-PLOT004-CONTACT-20260910`
+  既不能被该协办人读取，也不能进入核准联或公开答复。
+
+### 权限与状态不变量
+
+- 只有 `inspection_leader`（检查负责人）可以创建/核准事实核准联；核准联只接受反馈地块内、
+  `public_eligible=true` 的证据片段，服务端保存摘录、核准人和核准时间快照。
+- `coorganizer` 调用证据查询时按 `assigned_plot_numbers` 过滤；请求未分配地块返回 `403`。
+- 公开送达在同一事务内校验并核销答复引用的全部核准联，避免“已发送但未核销”。
+- 每个反馈号至多有一份已被公众接收的 `kind=first` 首次答复。
+- 队列中的旧投递可由公众入口撤销，返回 `revocation` 与下一步办理动作；已生成公众接收记录的
+  投递不可撤销，返回 `DELIVERY_ALREADY_RECEIVED` 和补正路径。
+- 甲稿先送达时，甲稿是唯一首次答复；乙的新事实通过
+  `POST /api/disclosure/feedback-cases/{feedback_number}/corrections` 按原反馈号形成补正，
+  再提交、投递。调案只更新案件当前承办人/区域，不回写旧答复的作者、正文、核准摘录和核准人。
+- `continue`、`revoke`、`submit`、`deliver`、`corrections` 的成功/失败响应都携带
+  `continuation` 或 `details.next_action`，使乙可以按原反馈号继续办理。
+
+### 主要 HTTP 接口
+
+所有接口前缀为 `/api/disclosure`；办理主体可放在 JSON 的 `actor_id`、`actor`、
+查询参数 `actor_id`，或请求头 `X-Actor-Id`。也接受 `jia`/`甲`、`yi`/`乙`、
+`zhou`/`协办人`、`leader`/`检查负责人`、`gateway`/`公众入口` 等别名。
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `POST /scenario/reset` | 重置为上述标准交接场景 |
+| `GET /actors` | 查询办理主体及地块授权 |
+| `GET /evidence?actor_id=...&plot_number=...` | 按角色和地块核查证据字段 |
+| `GET /approval-slips?feedback_number=...` | 查询事实核准联及快照 |
+| `POST /approval-slips` | 检查负责人选择证据片段创建核准联 |
+| `GET /feedback-cases/{fb}` | 按原反馈号查询案件、稿件、投递、撤销、收件和时间线 |
+| `POST /feedback-cases/{fb}/continue` | 乙按原反馈号提交继续办理/调案接手 |
+| `POST /feedback-cases/{fb}/corrections` | 为已送达首次答复登记同号补正 |
+| `POST /replies/{reply_id}/submit` | 稿件进入待投递队列 |
+| `POST /deliveries/{delivery_id}/deliver` | 公众入口接收投递并核销核准联 |
+| `POST /deliveries/{delivery_id}/revoke` | 公众入口拒收未送达旧投递并回传撤销结果 |
+| `GET /public-inbox?feedback_number=...` | 查询公众实际接收的首次答复和补正 |
+| `GET /invariants` | 核对唯一首次答复、敏感材料隔离和快照完整性 |
+
+### 自动核对两条时序
+
+```bash
+cd backend
+.venv/bin/python -m unittest tests.test_disclosure_workflow -v
+
+# 启动一个使用临时数据库的后端
+WORKBENCH_DB=/tmp/dw-verify.sqlite3 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8011
+
+# 另一个终端运行真实 HTTP 双分支核对（脚本会先 reset）
+VERIFY_BASE_URL=http://127.0.0.1:8011 .venv/bin/python scripts/verify_http_workflow.py
+```
+
+HTTP 核对会分别验证：先撤销甲稿时，乙稿携带新旧事实成为唯一首次答复；先送达甲稿时，
+撤销被拒绝，乙的新增事实以同一反馈号补正送达；两种时序下公众都只接到一次首次答复，
+且 `PLOT-004` 的内部笔录和联系方式均不出现。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。

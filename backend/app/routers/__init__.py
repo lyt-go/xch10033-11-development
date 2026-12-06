@@ -1,6 +1,9 @@
-"""业务路由汇总：所有模块共用一套资源路由，由领域服务完成分派。"""
+"""业务路由汇总：专用工作流路由模块先于通用资源模块注册。
+
+``app.main`` 统一遍历 ``ROUTERS`` 并调用每个模块的 ``router`` 属性。
+"""
 from __future__ import annotations
 
-from app.routers import resource
+from app.routers import disclosure, resource
 
-ROUTERS = [resource]
+ROUTERS = [disclosure, resource]

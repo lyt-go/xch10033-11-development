@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
+from app.disclosure.service import WorkflowError
 from app.routers import ROUTERS
 from app.store import store
 
@@ -23,6 +25,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(WorkflowError)
+async def workflow_error_handler(request: Request, exc: WorkflowError) -> JSONResponse:
+    """把工作流规则冲突转成可继续办理的结构化结果，而不是裸 500。"""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "ok": False,
+            "code": exc.code,
+            "message": exc.message,
+            "details": exc.details,
+        },
+    )
 
 @app.get("/api/health")
 def health() -> dict[str, object]:
